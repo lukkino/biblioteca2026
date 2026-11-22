@@ -14,6 +14,7 @@ import threading
 import time
 
 from appwrite.client import Client
+from appwrite.exception import AppwriteException
 from appwrite.query import Query
 from appwrite.services.account import Account
 from appwrite.services.tables_db import TablesDB
@@ -78,16 +79,30 @@ def update_prefs(secret: str, prefs: dict) -> dict:
 
 
 def list_databases() -> list[tuple[str, str]]:
-    """[(id, nome)] dei database del progetto, ordinati per id."""
+    """[(id, nome)] dei database del progetto che sono biblioteche, ordinati per id.
+
+    Sono biblioteche solo i database con la tabella "libri": lo stesso progetto Appwrite ospita
+    anche altri database (es. "garelory" dell'app Gare di Lory) che qui vanno ignorati.
+    """
     global _databases
     with _lock:
         if _databases and time.monotonic() - _databases[0] < DATABASES_TTL:
             return _databases[1]
     res = tables().list([Query.limit(100)])
-    items = sorted((d.id, d.name) for d in res.databases)
+    items = sorted((d.id, d.name) for d in res.databases if _has_libri(d.id))
     with _lock:
         _databases = (time.monotonic(), items)
     return items
+
+
+def _has_libri(database_id: str) -> bool:
+    try:
+        tables().get_table(database_id, "libri")
+        return True
+    except AppwriteException as e:
+        if e.code == 404:
+            return False
+        raise
 
 
 def rename_database(database_id: str, nome: str) -> None:

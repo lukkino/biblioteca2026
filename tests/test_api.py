@@ -128,6 +128,9 @@ def test_elenco_da_appwrite(monkeypatch):
     # senza biblioteche.json le biblioteche sono i database del progetto Appwrite
     monkeypatch.setenv("BIBLIOTECHE_CONFIG", str(TMP / "non-esiste.json"))
     monkeypatch.setattr(appwrite_client, "_databases", None)
+    # un database di un'altra app nello stesso progetto (senza tabella "libri") non è una biblioteca
+    monkeypatch.setitem(FAKE.databases, "garelory", "Gare di Lory")
+    monkeypatch.setitem(FAKE.rows, ("garelory", "gare"), {})
     assert database.sorgente_elenco() == "appwrite"
     lst = c.get("/api/biblioteche").json()
     assert [(x["id"], x["nome"], x["totale_libri"]) for x in lst] == [("db_tre", "Online", 6463)]

@@ -67,6 +67,10 @@ class FakeTablesDB:
     def list(self, queries=None, search=None, total=None):
         return NS(databases=[NS(id=i, name=n) for i, n in self.databases.items()], total=len(self.databases))
 
+    def get_table(self, database_id, table_id):
+        self._table(database_id, table_id)  # 404 se non c'è
+        return NS(id=table_id)
+
     def update(self, database_id, name=None, **_):
         self.databases[database_id] = name
 
