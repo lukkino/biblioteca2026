@@ -46,15 +46,18 @@ class FakeTablesDB:
     def __init__(self):
         self.databases: dict[str, str] = {}               # id -> nome
         self.rows: dict[tuple[str, str], dict[str, dict]] = {}  # (db, tabella) -> {row_id: dati}
+        self.table_names: dict[tuple[str, str], str] = {}       # (db, tabella) -> nome
 
-    def load_sqlite(self, dbid: str, nome: str, path) -> None:
-        self.databases[dbid] = nome
+    def load_sqlite(self, dbid: str, nome: str, path, sfx: str = "", nome_tabella: str = "Libri") -> None:
+        """Carica un .db3 nelle tabelle libri{sfx}/generi{sfx} del database dbid."""
+        self.databases.setdefault(dbid, nome)
+        self.table_names[(dbid, f"libri{sfx}")] = nome_tabella
         con = sqlite3.connect(path)
-        self.rows[(dbid, "generi")] = {
+        self.rows[(dbid, f"generi{sfx}")] = {
             str(i): {"genere_id": i, "descrizione": d} for i, d in con.execute("select * from Genere")}
         cols = "Libro_Id, CodiceLibro, Autore, Titolo, Editore, Anno, Premi, Collocazione, Note, Genere_Id"
         keys = ["libro_id", "codice", "autore", "titolo", "editore", "anno", "premi", "collocazione", "note", "genere_id"]
-        self.rows[(dbid, "libri")] = {
+        self.rows[(dbid, f"libri{sfx}")] = {
             str(r[0]): dict(zip(keys, r)) for r in con.execute(f"select {cols} from Biblioteca")}
         con.close()
 
@@ -67,9 +70,17 @@ class FakeTablesDB:
     def list(self, queries=None, search=None, total=None):
         return NS(databases=[NS(id=i, name=n) for i, n in self.databases.items()], total=len(self.databases))
 
+    def list_tables(self, database_id, queries=None, **_):
+        tabs = [NS(id=t, name=self.table_names.get((d, t), t)) for (d, t) in self.rows if d == database_id]
+        return NS(tables=tabs, total=len(tabs))
+
     def get_table(self, database_id, table_id):
         self._table(database_id, table_id)  # 404 se non c'è
-        return NS(id=table_id)
+        return NS(id=table_id, name=self.table_names.get((database_id, table_id), table_id))
+
+    def update_table(self, database_id, table_id, name=None, **_):
+        self._table(database_id, table_id)
+        self.table_names[(database_id, table_id)] = name
 
     def update(self, database_id, name=None, **_):
         self.databases[database_id] = name

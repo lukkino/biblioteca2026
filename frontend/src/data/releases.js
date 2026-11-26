@@ -14,6 +14,13 @@
 
 export const RELEASES = [
   {
+    date: "2026-11-26",
+    version: "1.1.0",
+    items: [
+      "Nuova biblioteca \"Biblioteca Casa\" con i suoi 1811 libri, da scegliere dal menu in alto",
+    ],
+  },
+  {
     date: "2026-11-19",
     version: "1.0.0",
     items: [

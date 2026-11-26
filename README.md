@@ -4,12 +4,12 @@ Web app per consultare e gestire il catalogo della biblioteca di casa (~6.500 li
 
 - **Frontend**: React 19 + Vite + Tailwind CSS + componenti shadcn/ui
 - **Backend**: FastAPI + SQLAlchemy 2 (Python)
-- **Database**: online su [Appwrite](https://appwrite.io) (un database per biblioteca); in alternativa
+- **Database**: online su [Appwrite](https://appwrite.io) (una coppia di tabelle per biblioteca); in alternativa
   file SQLite locali (`.db3` del vecchio programma) o Supabase/PostgreSQL
 
 ## Funzionalità
 
-- Più biblioteche (es. Casa e Parrocchia), ognuna con il proprio database, scelte dal menu in alto
+- Più biblioteche (es. Casa e Oratorio), ognuna con il proprio catalogo, scelte dal menu in alto
 - Elenco paginato (25 / 50 / 100 per pagina) con ordinamento cliccando sulle colonne
 - Ricerca libera su titolo, autore, editore, anno, codice, collocazione, premi e note
   (più parole = devono comparire tutte)
@@ -55,8 +55,15 @@ Il frontend inoltra le chiamate `/api/*` al backend sulla porta 8000 (proxy conf
 
 ## Database online (Appwrite)
 
-Ogni biblioteca è un **database** del progetto Appwrite, con le tabelle `libri` e `generi`.
-Il nome del database è il nome della biblioteca mostrato nell'app (si cambia anche dall'app).
+Ogni biblioteca è una **coppia di tabelle** in un database del progetto Appwrite:
+
+| Biblioteca | Tabelle | Id nell'app | Nome mostrato |
+|---|---|---|---|
+| principale del database | `libri`, `generi` | id del database | nome del database |
+| altre nello stesso database | `libri_<id>`, `generi_<id>` | `<id>` | nome della tabella `libri_<id>` |
+
+Il piano gratuito di Appwrite consente **un solo database per progetto**: le biblioteche in più
+vanno quindi nello stesso database con `--database`. Il nome si cambia anche dall'app.
 
 1. In `.env` (copiato da `.env.example`):
    ```
@@ -67,7 +74,9 @@ Il nome del database è il nome della biblioteca mostrato nell'app (si cambia an
 2. Migrare una biblioteca dal file del vecchio programma (crea database e tabelle se mancano,
    mantiene gli ID dei libri, si può rilanciare senza creare doppioni, verifica il risultato):
    ```powershell
-   .venv\Scripts\python scripts\migra_appwrite.py Biblioteca.db3 biblioteca1 "Casa"
+   .venv\Scripts\python scripts\migra_appwrite.py Biblioteca.db3 biblioteca1 "Oratorio"
+   # una seconda biblioteca nello stesso database (tabelle libri_biblioteca2 / generi_biblioteca2)
+   .venv\Scripts\python scripts\migra_appwrite.py Casa.db3 biblioteca2 "Casa" --database biblioteca1
    ```
 3. Senza `biblioteche.json`, l'app mostra automaticamente tutte le biblioteche presenti su Appwrite.
 
@@ -132,7 +141,8 @@ ha la precedenza su Appwrite:
 - **`id`**: identificativo fisso, usato negli indirizzi delle API. Non va cambiato.
 - **`nome`**: il nome mostrato nell'app. Si può cambiare anche dall'app (matita accanto al nome).
 - **`file`**: il database SQLite, con la stessa struttura di `Biblioteca.db3`
-  (oppure `"appwrite": "<id database>"` per una biblioteca su Appwrite).
+  (oppure `"appwrite": "<id database>"` per una biblioteca su Appwrite, con
+  `"tabelle": "_<id>"` se non è la principale del database).
 
 > ⚠️ Con i file `.db3` l'app scrive **direttamente** sui file: conviene tenerne una copia di sicurezza.
 

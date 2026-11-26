@@ -65,7 +65,7 @@ def get_store(bid: str):
     b = get_biblioteca(bid)
     check_disponibile(b)
     if b.appwrite:
-        yield store_for(b.appwrite)
+        yield store_for(b.appwrite, b.tabelle or "")
         return
     db = get_session(b)
     try:
@@ -76,7 +76,7 @@ def get_store(bid: str):
 
 def _totale_libri(b: Biblioteca) -> int:
     if b.appwrite:
-        return store_for(b.appwrite).count()
+        return store_for(b.appwrite, b.tabelle or "").count()
     with get_session(b) as db:
         return SqlStore(db).count()
 

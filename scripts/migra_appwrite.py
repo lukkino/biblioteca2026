@@ -2,8 +2,12 @@
 
 Uso (dalla cartella principale del progetto):
     .venv\\Scripts\\python scripts\\migra_appwrite.py Biblioteca.db3 biblioteca1 "Casa"
+    .venv\\Scripts\\python scripts\\migra_appwrite.py Altra.db3 biblioteca2 "Parrocchia" --database biblioteca1
 
-- Crea, se mancano, il database <id> e le tabelle "libri" e "generi".
+- Senza --database: crea, se mancano, il database <id> e le tabelle "libri" e "generi".
+- Con --database: la biblioteca va nel database indicato, nelle tabelle "libri_<id>" e
+  "generi_<id>"; il nome della biblioteca è il nome della tabella "libri_<id>".
+  Serve col piano gratuito di Appwrite, che consente un solo database per progetto.
 - Copia libri e generi mantenendo gli ID originali (ID riga = Libro_Id / Genere_Id),
   quindi si può rilanciare: le righe esistenti vengono aggiornate, non duplicate.
 - Il file .db3 viene solo letto, mai modificato.
@@ -95,45 +99,46 @@ def wait_indexes(db: TablesDB, dbid: str, tid: str, keys: list[str]) -> None:
     sys.exit(f"Timeout in attesa degli indici di {tid}")
 
 
-def ensure_structure(db: TablesDB, dbid: str, nome: str) -> None:
+def ensure_structure(db: TablesDB, dbid: str, nome: str, sfx: str = "", db_nome: str | None = None) -> None:
     from appwrite.enums.tables_db_index_type import TablesDBIndexType
 
     if not exists(db.get, dbid):
-        db.create(dbid, nome)
-        print(f"Creato database {dbid} ({nome})")
+        db.create(dbid, db_nome or nome)
+        print(f"Creato database {dbid} ({db_nome or nome})")
+    tg, tl = f"generi{sfx}", f"libri{sfx}"
 
     # Nessun permesso: solo il backend (con la API key) può leggere e scrivere.
-    if not exists(db.get_table, dbid, "generi"):
-        db.create_table(dbid, "generi", "Generi", permissions=[], row_security=False)
-        print("Creata tabella generi")
-    want = {"genere_id": lambda: db.create_integer_column(dbid, "generi", "genere_id", True),
-            "descrizione": lambda: db.create_varchar_column(dbid, "generi", "descrizione", 255, False)}
+    if not exists(db.get_table, dbid, tg):
+        db.create_table(dbid, tg, f"Generi {nome}" if sfx else "Generi", permissions=[], row_security=False)
+        print(f"Creata tabella {tg}")
+    want = {"genere_id": lambda: db.create_integer_column(dbid, tg, "genere_id", True),
+            "descrizione": lambda: db.create_varchar_column(dbid, tg, "descrizione", 255, False)}
     for key, make in want.items():
-        if not exists(db.get_column, dbid, "generi", key):
+        if not exists(db.get_column, dbid, tg, key):
             make()
-    wait_columns(db, dbid, "generi", list(want))
+    wait_columns(db, dbid, tg, list(want))
 
-    if not exists(db.get_table, dbid, "libri"):
-        db.create_table(dbid, "libri", "Libri", permissions=[], row_security=False)
-        print("Creata tabella libri")
-    want = {"libro_id": lambda: db.create_integer_column(dbid, "libri", "libro_id", True),
-            "genere_id": lambda: db.create_integer_column(dbid, "libri", "genere_id", False)}
+    if not exists(db.get_table, dbid, tl):
+        db.create_table(dbid, tl, nome if sfx else "Libri", permissions=[], row_security=False)
+        print(f"Creata tabella {tl}")
+    want = {"libro_id": lambda: db.create_integer_column(dbid, tl, "libro_id", True),
+            "genere_id": lambda: db.create_integer_column(dbid, tl, "genere_id", False)}
     for key, size in LIBRI_TESTO:
-        want[key] = (lambda k=key, s=size: db.create_varchar_column(dbid, "libri", k, s, False))
+        want[key] = (lambda k=key, s=size: db.create_varchar_column(dbid, tl, k, s, False))
     for key, make in want.items():
-        if not exists(db.get_column, dbid, "libri", key):
+        if not exists(db.get_column, dbid, tl, key):
             make()
-    wait_columns(db, dbid, "libri", list(want))
+    wait_columns(db, dbid, tl, list(want))
 
     indexes = {
-        ("libri", "idx_libro_id"): (TablesDBIndexType.UNIQUE, ["libro_id"]),
-        ("libri", "idx_genere_id"): (TablesDBIndexType.KEY, ["genere_id"]),
-        ("generi", "idx_genere_id"): (TablesDBIndexType.UNIQUE, ["genere_id"]),
+        (tl, "idx_libro_id"): (TablesDBIndexType.UNIQUE, ["libro_id"]),
+        (tl, "idx_genere_id"): (TablesDBIndexType.KEY, ["genere_id"]),
+        (tg, "idx_genere_id"): (TablesDBIndexType.UNIQUE, ["genere_id"]),
     }
     for (tid, key), (kind, cols) in indexes.items():
         if not exists(db.get_index, dbid, tid, key):
             db.create_index(dbid, tid, key, kind, cols)
-    for tid in ("libri", "generi"):
+    for tid in (tl, tg):
         wait_indexes(db, dbid, tid, [k for (t, k) in indexes if t == tid])
     print("Struttura pronta")
 
@@ -182,9 +187,9 @@ def fetch_all(db: TablesDB, dbid: str, tid: str) -> dict[str, dict]:
         last = rows[-1]["$id"]
 
 
-def verify(db: TablesDB, dbid: str, generi: list[dict], libri: list[dict]) -> bool:
+def verify(db: TablesDB, dbid: str, generi: list[dict], libri: list[dict], sfx: str = "") -> bool:
     ok = True
-    for tid, src in (("generi", generi), ("libri", libri)):
+    for tid, src in ((f"generi{sfx}", generi), (f"libri{sfx}", libri)):
         remote = fetch_all(db, dbid, tid)
         diff = []
         for row in src:
@@ -209,7 +214,11 @@ def main() -> None:
     p.add_argument("file", help="file .db3 da migrare")
     p.add_argument("id", help="id della biblioteca (diventa l'id del database Appwrite)")
     p.add_argument("nome", help="nome della biblioteca")
+    p.add_argument("--database", help="database Appwrite in cui aggiungere la biblioteca (tabelle libri_<id>/generi_<id>)")
     a = p.parse_args()
+    if a.database == a.id:
+        sys.exit("Con --database l'id della biblioteca deve essere diverso da quello del database")
+    dbid, sfx = (a.database, f"_{a.id}") if a.database else (a.id, "")
 
     path = (ROOT / a.file) if not Path(a.file).is_absolute() else Path(a.file)
     if not path.exists():
@@ -218,10 +227,10 @@ def main() -> None:
     print(f"Letti da {path.name}: {len(libri)} libri, {len(generi)} generi")
 
     db = client()
-    ensure_structure(db, a.id, a.nome)
-    upload(db, a.id, "generi", generi)
-    upload(db, a.id, "libri", libri)
-    sys.exit(0 if verify(db, a.id, generi, libri) else 1)
+    ensure_structure(db, dbid, a.nome, sfx, db_nome=a.database)
+    upload(db, dbid, f"generi{sfx}", generi)
+    upload(db, dbid, f"libri{sfx}", libri)
+    sys.exit(0 if verify(db, dbid, generi, libri, sfx) else 1)
 
 
 if __name__ == "__main__":

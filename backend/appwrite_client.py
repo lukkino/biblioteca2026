@@ -4,8 +4,10 @@
 Configurazione in .env (o nelle variabili d'ambiente del server):
     APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID, APPWRITE_API_KEY
 
-Ogni biblioteca è un database Appwrite con le tabelle "libri" e "generi"
-(creati da scripts/migra_appwrite.py). Il nome del database è il nome della biblioteca.
+Una biblioteca è una coppia di tabelle in un database Appwrite (create da scripts/migra_appwrite.py):
+- "libri" e "generi": la biblioteca principale del database; id e nome = id e nome del database;
+- "libri_<id>" e "generi_<id>": altre biblioteche nello stesso database (il piano gratuito di
+  Appwrite consente un solo database per progetto); nome = nome della tabella "libri_<id>".
 """
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ DATABASES_TTL = 60  # secondi: l'elenco delle biblioteche cambia di rado
 
 _lock = threading.Lock()
 _tables: TablesDB | None = None
-_databases: tuple[float, list[tuple[str, str]]] | None = None
+_databases: tuple[float, list[tuple[str, str, str, str]]] | None = None
 
 
 def configured() -> bool:
@@ -78,36 +80,39 @@ def update_prefs(secret: str, prefs: dict) -> dict:
     return _user_dict(Account(_base_client().set_session(secret)).update_prefs(prefs))
 
 
-def list_databases() -> list[tuple[str, str]]:
-    """[(id, nome)] dei database del progetto che sono biblioteche, ordinati per id.
+def list_biblioteche() -> list[tuple[str, str, str, str]]:
+    """[(id, nome, id del database, suffisso delle tabelle)] delle biblioteche del progetto.
 
-    Sono biblioteche solo i database con la tabella "libri": lo stesso progetto Appwrite ospita
-    anche altri database (es. "garelory" dell'app Gare di Lory) che qui vanno ignorati.
+    Sono biblioteche solo le coppie di tabelle libri[_x]/generi[_x]: lo stesso progetto Appwrite
+    può ospitare anche altri database o tabelle (es. di altre app) che qui vanno ignorati.
+    Ordine: per database, prima la biblioteca principale, poi le altre per id.
     """
     global _databases
     with _lock:
         if _databases and time.monotonic() - _databases[0] < DATABASES_TTL:
             return _databases[1]
-    res = tables().list([Query.limit(100)])
-    items = sorted((d.id, d.name) for d in res.databases if _has_libri(d.id))
+    items: list[tuple[str, str, str, str]] = []
+    for d in sorted(tables().list([Query.limit(100)]).databases, key=lambda d: d.id):
+        tabs = {t.id: t.name for t in tables().list_tables(d.id, [Query.limit(100)]).tables}
+        if "libri" in tabs and "generi" in tabs:
+            items.append((d.id, d.name, d.id, ""))
+        for tid in sorted(tabs):
+            bid = tid.removeprefix("libri_")
+            if tid.startswith("libri_") and bid and f"generi_{bid}" in tabs:
+                items.append((bid, tabs[tid], d.id, f"_{bid}"))
+    seen: set[str] = set()
+    items = [x for x in items if not (x[0] in seen or seen.add(x[0]))]  # id duplicati: vale il primo
     with _lock:
         _databases = (time.monotonic(), items)
     return items
 
 
-def _has_libri(database_id: str) -> bool:
-    try:
-        tables().get_table(database_id, "libri")
-        return True
-    except AppwriteException as e:
-        if e.code == 404:
-            return False
-        raise
-
-
-def rename_database(database_id: str, nome: str) -> None:
+def rename_biblioteca(database_id: str, suffisso: str, nome: str) -> None:
     global _databases
-    tables().update(database_id, name=nome)
+    if suffisso:
+        tables().update_table(database_id, f"libri{suffisso}", name=nome)
+    else:
+        tables().update(database_id, name=nome)
     with _lock:
         _databases = None
 

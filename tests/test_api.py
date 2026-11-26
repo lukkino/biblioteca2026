@@ -125,21 +125,47 @@ def test_rename():
 
 
 def test_elenco_da_appwrite(monkeypatch):
-    # senza biblioteche.json le biblioteche sono i database del progetto Appwrite
+    # senza biblioteche.json le biblioteche sono le coppie di tabelle libri/generi del progetto Appwrite
     monkeypatch.setenv("BIBLIOTECHE_CONFIG", str(TMP / "non-esiste.json"))
     monkeypatch.setattr(appwrite_client, "_databases", None)
     # un database di un'altra app nello stesso progetto (senza tabella "libri") non è una biblioteca
     monkeypatch.setitem(FAKE.databases, "garelory", "Gare di Lory")
     monkeypatch.setitem(FAKE.rows, ("garelory", "gare"), {})
-    assert database.sorgente_elenco() == "appwrite"
-    lst = c.get("/api/biblioteche").json()
-    assert [(x["id"], x["nome"], x["totale_libri"]) for x in lst] == [("db_tre", "Online", 6463)]
-    assert c.get("/api/b/db_tre/stats").json()["totale_libri"] == 6463
-    r = c.patch("/api/biblioteche/db_tre", json={"nome": "Parrocchia"})
-    assert r.status_code == 200 and r.json()["nome"] == "Parrocchia"
-    assert FAKE.databases["db_tre"] == "Parrocchia"  # rinomina salvata su Appwrite
-    FAKE.databases["db_tre"] = "Online"
-    monkeypatch.setattr(appwrite_client, "_databases", None)
+    # una seconda biblioteca nello stesso database (piano gratuito: un solo database per progetto)
+    FAKE.load_sqlite("db_tre", "Online", TMP / "uno.db3", sfx="_casa", nome_tabella="Casa")
+    FAKE.rows[("db_tre", "libri_casa")] = dict(list(FAKE.rows[("db_tre", "libri_casa")].items())[:100])
+    # tabelle spaiate o di altro tipo nello stesso database vengono ignorate
+    monkeypatch.setitem(FAKE.rows, ("db_tre", "libri_orfana"), {})
+    monkeypatch.setitem(FAKE.rows, ("db_tre", "note"), {})
+    reset_stores()
+    try:
+        assert database.sorgente_elenco() == "appwrite"
+        lst = c.get("/api/biblioteche").json()
+        assert [(x["id"], x["nome"], x["totale_libri"]) for x in lst] == [("db_tre", "Online", 6463), ("casa", "Casa", 100)]
+        assert c.get("/api/b/db_tre/stats").json()["totale_libri"] == 6463
+        assert c.get("/api/b/casa/stats").json()["totale_libri"] == 100
+
+        # le modifiche alla seconda biblioteca finiscono nelle sue tabelle, non in quelle della prima
+        n_prima = len(FAKE.rows[("db_tre", "libri")])
+        nuovo = c.post("/api/b/casa/libri", json={"titolo": "Solo a casa"}).json()
+        assert str(nuovo["id"]) in FAKE.rows[("db_tre", "libri_casa")]
+        assert len(FAKE.rows[("db_tre", "libri")]) == n_prima
+        assert c.delete(f"/api/b/casa/libri/{nuovo['id']}").status_code == 204
+
+        # rinomina: la principale cambia il nome del database, le altre il nome della tabella libri_<id>
+        r = c.patch("/api/biblioteche/db_tre", json={"nome": "Parrocchia"})
+        assert r.status_code == 200 and FAKE.databases["db_tre"] == "Parrocchia"
+        r = c.patch("/api/biblioteche/casa", json={"nome": "Casa Mamma"})
+        assert r.status_code == 200 and FAKE.table_names[("db_tre", "libri_casa")] == "Casa Mamma"
+        assert [x["nome"] for x in c.get("/api/biblioteche").json()] == ["Parrocchia", "Casa Mamma"]
+        assert c.patch("/api/biblioteche/casa", json={"nome": "parrocchia"}).status_code == 422  # duplicato
+    finally:
+        FAKE.databases["db_tre"] = "Online"
+        for t in ("libri_casa", "generi_casa"):
+            FAKE.rows.pop(("db_tre", t), None)
+            FAKE.table_names.pop(("db_tre", t), None)
+        monkeypatch.setattr(appwrite_client, "_databases", None)
+        reset_stores()
 
 
 def test_appwrite_non_risponde(monkeypatch):

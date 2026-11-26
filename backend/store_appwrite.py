@@ -44,8 +44,9 @@ def _contains(v: str | None, term: str) -> bool:
 
 
 class AppwriteStore:
-    def __init__(self, database_id: str):
+    def __init__(self, database_id: str, suffisso: str = ""):
         self.dbid = database_id
+        self.t_libri, self.t_generi = f"libri{suffisso}", f"generi{suffisso}"
         self._lock = threading.RLock()
         self._libri: dict[int, dict] | None = None
         self._generi: dict[int, str | None] = {}
@@ -54,9 +55,9 @@ class AppwriteStore:
     # --- copia in memoria -------------------------------------------------------------
 
     def _reload(self) -> None:
-        generi = {r["genere_id"]: r.get("descrizione") for r in appwrite_client.fetch_all(self.dbid, "generi")}
+        generi = {r["genere_id"]: r.get("descrizione") for r in appwrite_client.fetch_all(self.dbid, self.t_generi)}
         libri = {}
-        for r in appwrite_client.fetch_all(self.dbid, "libri"):
+        for r in appwrite_client.fetch_all(self.dbid, self.t_libri):
             libri[r["libro_id"]] = {"id": r["libro_id"], **{k: r.get(k) for k in CAMPI}}
         self._generi, self._libri, self._loaded_at = generi, libri, time.monotonic()
 
@@ -157,7 +158,7 @@ class AppwriteStore:
                 new_id = max(libri, default=0) + 1
                 try:
                     appwrite_client.tables().create_row(
-                        self.dbid, "libri", str(new_id), {"libro_id": new_id, **values})
+                        self.dbid, self.t_libri, str(new_id), {"libro_id": new_id, **values})
                     break
                 except AppwriteException as e:
                     if e.code != 409:  # 409 = id già usato (es. libro aggiunto da fuori): ricarico e riprovo
@@ -175,7 +176,7 @@ class AppwriteStore:
             self._check_genere(data.genere_id)
             values = data.model_dump()
             try:
-                appwrite_client.tables().update_row(self.dbid, "libri", str(libro_id), values)
+                appwrite_client.tables().update_row(self.dbid, self.t_libri, str(libro_id), values)
             except AppwriteException as e:
                 if e.code == 404:
                     self._libri.pop(libro_id, None)
@@ -188,22 +189,22 @@ class AppwriteStore:
         with self._lock:
             self._get(libro_id)
             try:
-                appwrite_client.tables().delete_row(self.dbid, "libri", str(libro_id))
+                appwrite_client.tables().delete_row(self.dbid, self.t_libri, str(libro_id))
             except AppwriteException as e:
                 if e.code != 404:
                     raise
             self._libri.pop(libro_id, None)
 
 
-_stores: dict[str, AppwriteStore] = {}
+_stores: dict[tuple[str, str], AppwriteStore] = {}
 _stores_lock = threading.Lock()
 
 
-def store_for(database_id: str) -> AppwriteStore:
+def store_for(database_id: str, suffisso: str = "") -> AppwriteStore:
     with _stores_lock:
-        s = _stores.get(database_id)
+        s = _stores.get((database_id, suffisso))
         if s is None:
-            s = _stores[database_id] = AppwriteStore(database_id)
+            s = _stores[(database_id, suffisso)] = AppwriteStore(database_id, suffisso)
         return s
 
 

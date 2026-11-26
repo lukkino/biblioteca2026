@@ -7,7 +7,7 @@ Da dove arriva l'elenco delle biblioteche, in ordine di priorità:
 
     [
       {"id": "biblioteca1", "nome": "Casa",       "file": "Biblioteca.db3"},
-      {"id": "biblioteca2", "nome": "Parrocchia", "appwrite": "biblioteca2"}
+      {"id": "biblioteca2", "nome": "Parrocchia", "appwrite": "biblioteca1", "tabelle": "_biblioteca2"}
     ]
 
    - `id`   identificativo fisso usato negli URL (non cambiarlo dopo)
@@ -15,11 +15,12 @@ Da dove arriva l'elenco delle biblioteche, in ordine di priorità:
    - `file` file SQLite, relativo alla cartella principale, oppure
      `url`  URL SQLAlchemy, es. per Supabase: "${DATABASE_URL_CASA}" (le variabili
             ${...} vengono lette da .env, cosi' le password non stanno nel JSON), oppure
-     `appwrite` id del database Appwrite
+     `appwrite` id del database Appwrite (+ `tabelle`: suffisso delle tabelle libri/generi,
+                se la biblioteca non è quella principale del database)
 
-2. Appwrite, se APPWRITE_ENDPOINT/PROJECT_ID/API_KEY sono configurati: ogni database
-   del progetto è una biblioteca (id = id del database, nome = nome del database,
-   rinominabile dall'app). È la modalità usata online, dove non ci sono file locali.
+2. Appwrite, se APPWRITE_ENDPOINT/PROJECT_ID/API_KEY sono configurati: le biblioteche sono
+   le coppie di tabelle libri/generi del progetto (vedi appwrite_client.py; nome rinominabile
+   dall'app). È la modalità usata online, dove non ci sono file locali.
 
 3. Una sola biblioteca: DATABASE_URL da .env oppure `Biblioteca.db3`.
 
@@ -63,6 +64,7 @@ class Biblioteca:
     file: str | None = None
     url: str | None = None
     appwrite: str | None = None  # id del database Appwrite
+    tabelle: str | None = None   # suffisso delle tabelle Appwrite ("_biblioteca2"), None = libri/generi
 
     @property
     def sqlite_path(self) -> Path | None:
@@ -92,7 +94,7 @@ class Biblioteca:
 
 _lock = threading.Lock()
 _engines: dict[str, Engine] = {}
-CAMPI_CONFIG = ("id", "nome", "file", "url", "appwrite")
+CAMPI_CONFIG = ("id", "nome", "file", "url", "appwrite", "tabelle")
 
 
 def sorgente_elenco() -> str:
@@ -110,7 +112,8 @@ def load_biblioteche() -> list[Biblioteca]:
         data = json.loads(config_path().read_text(encoding="utf-8"))
         return [Biblioteca(**{k: v for k, v in d.items() if k in CAMPI_CONFIG}) for d in data]
     if sorgente == "appwrite":
-        return [Biblioteca(id=i, nome=n, appwrite=i) for i, n in appwrite_client.list_databases()]
+        return [Biblioteca(id=i, nome=n, appwrite=d, tabelle=t or None)
+                for i, n, d, t in appwrite_client.list_biblioteche()]
     url = os.getenv("DATABASE_URL")
     if url:
         return [Biblioteca(id="biblioteca1", nome="Biblioteca", url=url)]
@@ -120,7 +123,7 @@ def load_biblioteche() -> list[Biblioteca]:
 def rename_biblioteca(items: list[Biblioteca], b: Biblioteca, nome: str) -> None:
     b.nome = nome
     if sorgente_elenco() == "appwrite":
-        appwrite_client.rename_database(b.appwrite, nome)
+        appwrite_client.rename_biblioteca(b.appwrite, b.tabelle or "", nome)
     else:
         save_biblioteche(items)
 
